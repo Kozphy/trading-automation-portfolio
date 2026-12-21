@@ -5,6 +5,8 @@ The import is guarded so the rest of the package works on Linux/macOS/CI.
 
 from __future__ import annotations
 
+import os
+
 try:  # pragma: no cover - depends on platform
     import MetaTrader5 as mt5  # type: ignore
 
@@ -45,7 +47,15 @@ def fetch_rates(symbol: str, timeframe: str = "H1", count: int = 500):  # pragma
 
 def market_order(symbol: str, side: str, volume: float, sl: float = 0.0, tp: float = 0.0,
                  magic: int = 20260101, deviation: int = 20):  # pragma: no cover
-    """Send a market order. Use a DEMO account first."""
+    """Send a market order. Disabled unless TRADEBOT_ALLOW_MT5_ORDERS=1.
+
+    This path talks to a live MT5 terminal. Keep the terminal on a DEMO account.
+    """
+    if os.getenv("TRADEBOT_ALLOW_MT5_ORDERS") != "1":
+        raise PermissionError(
+            "MT5 order placement disabled; set TRADEBOT_ALLOW_MT5_ORDERS=1 to opt in "
+            "(demo accounts only)"
+        )
     _require()
     tick = mt5.symbol_info_tick(symbol)
     is_buy = side.lower() == "buy"

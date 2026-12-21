@@ -35,3 +35,23 @@ def test_max_drawdown_is_permanent():
 def test_bad_stop():
     with pytest.raises(ValueError):
         RiskManager().position_size(1000, 100, 100)
+
+
+def test_rejects_non_positive_equity_and_bad_config():
+    with pytest.raises(ValueError):
+        RiskManager().position_size(-100, 100, 99)
+    with pytest.raises(ValueError):
+        RiskManager().position_size(0, 100, 99)
+    with pytest.raises(ValueError):
+        RiskConfig(risk_per_trade_pct=-1)
+    with pytest.raises(ValueError):
+        RiskConfig(max_drawdown_pct=0)
+
+
+def test_manual_reset_clears_max_drawdown_halt():
+    rm = RiskManager(RiskConfig(daily_loss_limit_pct=50, max_drawdown_pct=10))
+    rm.update_equity(10_000, date(2024, 1, 1))
+    rm.update_equity(8_900, date(2024, 1, 2))
+    assert rm.halted_reason == "max_drawdown"
+    rm.reset_max_drawdown_halt()
+    assert rm.can_trade

@@ -40,3 +40,10 @@ def test_paper_round_trip():
 def test_paper_rejects_bad_side():
     with pytest.raises(ValueError):
         PaperExecutor().place_order("X", "hold", 1, 1)
+
+
+def test_live_mode_still_requires_opt_in(monkeypatch):
+    pytest.importorskip("ccxt")
+    monkeypatch.setenv("TRADEBOT_ALLOW_LIVE", "0")
+    with pytest.raises(PermissionError):
+        create_exchange(ExchangeConfig("binance", mode="live"))
