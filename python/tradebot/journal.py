@@ -28,7 +28,10 @@ def journal_stats(trades: pd.DataFrame) -> dict:
         "win_rate_pct": float(len(wins) / len(t) * 100) if len(t) else 0.0,
         "avg_win": float(wins.mean()) if len(wins) else 0.0,
         "avg_loss": float(losses.mean()) if len(losses) else 0.0,
-        "profit_factor": float(wins.sum() / -losses.sum()) if losses.sum() < 0 else float("inf"),
+        "profit_factor": (
+            float(wins.sum() / -losses.sum()) if losses.sum() < 0
+            else (float("inf") if len(wins) else 0.0)
+        ),
         "max_consecutive_losses": int(max_streak),
         "avg_hold_hours": float(hold.mean()) if len(t) else 0.0,
         "pnl_by_symbol": {k: float(v) for k, v in t.groupby("symbol")["pnl"].sum().items()},

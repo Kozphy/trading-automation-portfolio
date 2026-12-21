@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 from tradebot.backtest import plot_equity, run_backtest
@@ -20,5 +21,10 @@ if __name__ == "__main__":
     df = load_ohlcv(a.data)
     res = run_backtest(df, EmaCrossStrategy(a.fast, a.slow))
     plot_equity(res, a.out, title=f"EMA {a.fast}/{a.slow} on SYNTHETIC data")
+    print(
+        "SYNTHETIC data pipeline demo; metrics are not evidence of real-market profitability.",
+        file=sys.stderr,
+    )
     print(json.dumps({k: round(v, 3) for k, v in res.metrics.items()}, indent=2))
+    print(f"execution_model -> {res.assumptions['execution_model']}")
     print(f"equity curve -> {a.out}")

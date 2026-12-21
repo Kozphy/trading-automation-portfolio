@@ -39,4 +39,20 @@ def load_ohlcv(path: str | Path) -> pd.DataFrame:
     if missing:
         raise ValueError(f"missing columns: {sorted(missing)}")
     df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True)
-    return df.sort_values("timestamp").reset_index(drop=True)
+    df = df.sort_values("timestamp").reset_index(drop=True)
+    if df["timestamp"].duplicated().any():
+        raise ValueError("duplicate timestamps are not allowed")
+    for col in ("open", "high", "low", "close", "volume"):
+        df[col] = pd.to_numeric(df[col], errors="coerce")
+        values = df[col].to_numpy()
+        if df[col].isna().any() or not np.isfinite(values).all():
+            raise ValueError(f"{col} must be finite")
+    if (df["close"] <= 0).any() or (df["open"] <= 0).any():
+        raise ValueError("open and close must be positive")
+    if (df["high"] < df[["open", "close"]].max(axis=1)).any():
+        raise ValueError("high must be >= max(open, close)")
+    if (df["low"] > df[["open", "close"]].min(axis=1)).any():
+        raise ValueError("low must be <= min(open, close)")
+    if (df["volume"] < 0).any():
+        raise ValueError("volume must be non-negative")
+    return df

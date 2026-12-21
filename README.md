@@ -1,83 +1,105 @@
 # Trading Automation Portfolio
 
-A working, tested portfolio of trading-automation building blocks:
-- an **MT5/MQL5 Expert Advisor** with prop-firm risk controls
-- a **Python crypto bot toolkit** that covers ccxt connectors (Binance, Bybit, OKX), a risk manager, a vectorized backtester, a TradingView webhook, an optional MetaTrader 5 bridge and trade-journal analytics
+Educational trading-automation building blocks:
 
-> ⚠️ **Disclaimer:** This repository is for educational and demonstration purposes only. It is **not financial advice**, and it makes no claim that any strategy is profitable. Trading carries substantial risk of loss. Every connector runs in **paper mode by default**. Run anything only on paper or demo/testnet accounts, at your own risk.
+- an **MT5/MQL5 Expert Advisor** with prop-firm style risk controls (uncompiled in this repo's CI)
+- a **Python crypto toolkit** with ccxt connectors (Binance, Bybit, OKX), a risk manager, a vectorized backtester, a TradingView webhook, an optional MetaTrader 5 bridge, and trade-journal analytics
+
+> **Disclaimer:** This repository is for education and demonstration. It is **not financial advice** and it does not claim that any strategy is profitable. Trading can lose money. Connectors default to **paper** mode. Use paper, demo, or testnet only.
+
+## Purpose
+
+This project demonstrates software-engineering practice around trading automation: safety defaults, risk checks, backtest integrity, tests, and documentation. It is not a live trading service.
 
 ## Architecture
 
+See [`docs/architecture.md`](docs/architecture.md).
+
 ```mermaid
 flowchart LR
-    TV[TradingView alert] -->|JSON webhook| WH[FastAPI webhook<br/>tradebot.webhook]
+    TV[TradingView alert] -->|JSON webhook| WH[FastAPI webhook]
     WH --> PE[PaperExecutor]
-    PE --> RM[RiskManager<br/>% risk · daily loss · max DD]
+    PE --> RM[RiskManager]
     DATA[(OHLCV CSV / ccxt / MT5)] --> ST[Strategy interface]
     ST --> BT[Vectorized backtester]
     BT --> MET[Metrics + equity PNG]
-    CCXT[ccxt connectors<br/>Binance · Bybit · OKX<br/>paper / testnet / live opt-in] --> DATA
-    MT5B[MT5 bridge<br/>guarded import] --> DATA
-    PE --> J[Trade journal analyzer]
-    J --> P[LLM-ready prompt<br/>no API calls]
-    subgraph MetaTrader 5
-      EA[RangeBreakoutEA.mq5] --> SF[SwingFib.mqh]
-    end
 ```
 
-## Features mapped to common client requests
+## Implemented features
 
-| Client need | Where |
+| Area | Where |
 |---|---|
-| MT5 EA with risk management and a trailing stop | `mql5/RangeBreakoutEA.mq5`: % risk lots, ATR trail, partial TP |
-| Prop-firm drawdown protection (gold/FX EAs) | Daily loss limit and max-DD guard in the EA and in `tradebot.risk` |
-| ZigZag / Fibonacci entries | `mql5/Include/SwingFib.mqh` |
-| Multi-exchange Python bot (Binance, Bybit, OKX) | `tradebot.connectors.exchange`: paper by default, keys only from env vars |
-| Strategy optimization and backtesting | `tradebot.backtest`: CAGR, max DD, Sharpe, win rate, profit factor, equity PNG |
-| TradingView / Pine Script alerts → execution | `tradebot.webhook`: FastAPI receiver with a shared secret, feeding the paper executor |
-| Python ↔ MT5 integration | `tradebot.mt5_bridge`: optional, Windows only |
-| AI analysis of past trades | `tradebot.journal`: stats plus an LLM-ready prompt |
-| Reliability | 26 offline pytest tests, ruff, GitHub Actions CI |
+| MT5 EA with risk controls | `mql5/RangeBreakoutEA.mq5` (**NOT VERIFIED**: not compiled here) |
+| Python risk manager | `tradebot.risk` plus executor cash/notional/halt checks |
+| Paper execution | `tradebot.connectors.paper` |
+| Multi-exchange market data | `tradebot.connectors.exchange`: paper by default, keys only from env vars |
+| Backtesting | `tradebot.backtest`: shifted signals, costs, metrics, sampled lookahead checks |
+| TradingView webhook | `tradebot.webhook`: shared secret, replay rejection, paper fills only |
+| Python ↔ MT5 | `tradebot.mt5_bridge`: optional, Windows; orders require `TRADEBOT_ALLOW_MT5_ORDERS=1` |
+| Journal stats | `tradebot.journal` |
 
 ## Repository layout
 
 ```
 mql5/                    MT5 Expert Advisor + include (see mql5/README.md)
-python/tradebot/
-  connectors/            ccxt exchange factory + paper executor
-  strategies/            Strategy ABC + EmaCrossStrategy example
-  backtest.py            vectorized backtester and metrics
-  risk.py                position sizing, daily loss, max drawdown
-  webhook.py             FastAPI TradingView receiver
-  mt5_bridge.py          optional MetaTrader5 bridge
-  journal.py             trade-journal stats + LLM prompt
-  data.py                CSV loading + deterministic synthetic data
+python/tradebot/         Python package
 data/                    SYNTHETIC sample OHLCV + journal (not real prices)
 scripts/                 generate data, run backtest, analyze journal
 tests/                   offline pytest suite
+docs/                    architecture, security, risk, backtesting, testing, verification
 ```
 
-## Quickstart
+## Installation
+
+Python 3.10+.
 
 ```bash
-python -m venv .venv && source .venv/bin/activate
+python -m venv .venv
+# Windows: .venv\Scripts\activate
+# Unix:    source .venv/bin/activate
 pip install -e ".[dev,exchange,webhook]"
-ruff check . && pytest -q
-python scripts/run_backtest.py            # metrics + docs/equity_curve.png
-python scripts/analyze_journal.py         # LLM-ready journal prompt
-TRADEBOT_WEBHOOK_SECRET=change-me uvicorn tradebot.webhook:app --port 8000
 ```
 
-Send a TradingView alert (message body):
+Copy [`.env.example`](.env.example) if you need local environment variables. Never commit real credentials.
+
+## Local development and testing
+
+```bash
+ruff check .
+pytest -q
+python scripts/run_backtest.py
+python scripts/analyze_journal.py
+```
+
+Webhook (paper only):
+
+```bash
+# set TRADEBOT_WEBHOOK_SECRET first
+uvicorn tradebot.webhook:app --port 8000
+```
+
+Example alert body:
+
 ```json
-{"secret": "change-me", "symbol": "BTC/USDT", "side": "buy", "qty": 0.01, "price": 65000}
+{"secret": "change-me", "symbol": "BTC/USDT", "side": "buy", "qty": 0.01, "price": 65000, "alert_id": "unique-id"}
 ```
 
-Exchange keys come only from environment variables (`BINANCE_API_KEY`/`BINANCE_API_SECRET`, `BYBIT_…`, `OKX_…` + `OKX_API_PASSWORD`). Use `mode="testnet"` for the exchange sandbox. Live trading requires both `mode="live"` and `TRADEBOT_ALLOW_LIVE=1`.
+Live ccxt clients require both `mode="live"` and `TRADEBOT_ALLOW_LIVE=1`. MT5 order placement requires `TRADEBOT_ALLOW_MT5_ORDERS=1` and a demo terminal.
+
+## Safety limitations
+
+- Paper trading is the default, not a guarantee that a modified caller cannot opt into live APIs.
+- Webhook state and paper positions are in memory.
+- The repository is **not production ready**.
+- See [`docs/known-limitations.md`](docs/known-limitations.md) and [`docs/security-model.md`](docs/security-model.md).
+
+## Backtesting methodology
+
+Signals are shifted one bar. The model fills at the signal bar close and earns the next bar's close-to-close return. Fees and slippage are charged on turnover. Details: [`docs/backtesting-methodology.md`](docs/backtesting-methodology.md).
 
 ## Backtest results (bundled synthetic data)
 
-These are the actual output of `python scripts/run_backtest.py`: `EmaCrossStrategy(20, 50)`, long-only, 5 bps fee + 2 bps slippage per side, run on `data/synthetic_btcusdt_1h.csv`. That file holds 3,000 hourly bars of **synthetic** prices from a seeded random walk. **The data is synthetic, so these numbers say nothing about real-market performance.** They only show that the pipeline runs end to end.
+These figures come from `python scripts/run_backtest.py` on `data/synthetic_btcusdt_1h.csv` with `EmaCrossStrategy(20, 50)`, long-only, 5 bps fee + 2 bps slippage per side. The file holds 3,000 hourly bars of **synthetic** prices from a seeded random walk. **These numbers say nothing about real-market performance.**
 
 | Metric | Value |
 |---|---|
@@ -91,9 +113,24 @@ These are the actual output of `python scripts/run_backtest.py`: `EmaCrossStrate
 
 ![Equity curve](docs/equity_curve.png)
 
+## Verification status
+
+Independent command evidence is recorded in [`docs/verification-report.md`](docs/verification-report.md). MQL5 compilation is **NOT VERIFIED** in the available environment.
+
+## Documentation
+
+- [`docs/architecture.md`](docs/architecture.md)
+- [`docs/security-model.md`](docs/security-model.md)
+- [`docs/risk-management.md`](docs/risk-management.md)
+- [`docs/backtesting-methodology.md`](docs/backtesting-methodology.md)
+- [`docs/testing-strategy.md`](docs/testing-strategy.md)
+- [`docs/known-limitations.md`](docs/known-limitations.md)
+- [`docs/verification-report.md`](docs/verification-report.md)
+
 ## MQL5 EA
 
-See [`mql5/README.md`](mql5/README.md) for compile and Strategy Tester instructions. The EA has **not been compiled in CI**, because MetaEditor is Windows-only. Compile it and test it on a demo account before use.
+See [`mql5/README.md`](mql5/README.md). Compile and test on a demo account before any use. MetaEditor is not available in this verification environment.
 
 ## License
+
 MIT
