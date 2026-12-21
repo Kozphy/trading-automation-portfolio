@@ -68,17 +68,6 @@ class PaperExecutor:
         price: float,
         client_order_id: str | None = None,
     ) -> Order:
-        if client_order_id:
-            existing = self._orders_by_client_id.get(client_order_id)
-            if existing is not None:
-                log_event(
-                    logger,
-                    "order_idempotent_replay",
-                    client_order_id=client_order_id,
-                    order_id=existing.order_id,
-                )
-                return existing
-
         if not isinstance(symbol, str) or not symbol.strip():
             raise ValueError("symbol must be a non-empty string")
         symbol = symbol.strip()
@@ -90,17 +79,44 @@ class PaperExecutor:
         if not math.isfinite(self.fee_bps) or self.fee_bps < 0:
             raise ValueError("fee_bps must be a finite non-negative number")
 
+        if client_order_id:
+            existing = self._orders_by_client_id.get(client_order_id)
+            if existing is not None:
+                if (
+                    existing.symbol != symbol
+                    or existing.side != side
+                    or existing.qty != qty
+                    or existing.price != price
+                ):
+                    log_event(
+                        logger,
+                        "order_rejected",
+                        reason="client_order_id_conflict",
+                        client_order_id=client_order_id,
+                        symbol=symbol,
+                        side=side,
+                        qty=qty,
+                        price=price,
+                    )
+                    raise ValueError(
+                        f"client_order_id {client_order_id!r} already used with different order"
+                    )
+                log_event(
+                    logger,
+                    "order_idempotent_replay",
+                    client_order_id=client_order_id,
+                    order_id=existing.order_id,
+                )
+                return existing
+
         self.last_price[symbol] = price
         equity = self.equity()
         self.risk.update_equity(equity, datetime.now(timezone.utc).date())
         cur = self.positions.get(symbol, 0.0)
         signed = qty if side == "buy" else -qty
         new = cur + signed
-        reducing_only = cur != 0 and abs(new) < abs(cur) and (cur > 0) == (new > 0 or new == 0)
-        flattening = cur != 0 and new == 0
-        reducing = reducing_only or flattening or (
-            cur != 0 and (cur > 0) != (signed > 0) and abs(signed) <= abs(cur)
-        )
+        closes_existing = cur != 0 and (cur > 0) != (signed > 0)
+        reducing = closes_existing and abs(signed) <= abs(cur)
 
         halted = self.kill_switch or not self.risk.can_trade
         if halted and not reducing:
@@ -117,8 +133,7 @@ class PaperExecutor:
 
         fee = qty * price * self.fee_bps / 10_000
         notional = abs(new) * price
-        increasing = abs(new) > abs(cur)
-        if increasing:
+        if not reducing:
             if equity <= 0:
                 raise PermissionError("risk halt: non_positive_equity")
             max_notional = self.risk.max_notional(equity)
@@ -132,25 +147,25 @@ class PaperExecutor:
                     max_notional=max_notional,
                 )
                 raise PermissionError("order exceeds max position notional")
-            if side == "buy" and self.cash + 1e-9 < qty * price + fee:
-                log_event(
-                    logger,
-                    "order_rejected",
-                    reason="insufficient_cash",
-                    symbol=symbol,
-                    cash=self.cash,
-                    required=qty * price + fee,
-                )
-                raise PermissionError("insufficient cash for paper buy")
+        if side == "buy" and self.cash + 1e-9 < qty * price + fee:
+            log_event(
+                logger,
+                "order_rejected",
+                reason="insufficient_cash",
+                symbol=symbol,
+                cash=self.cash,
+                required=qty * price + fee,
+            )
+            raise PermissionError("insufficient cash for paper buy")
 
-        if reducing and cur != 0:
+        if closes_existing:
             closed = min(abs(signed), abs(cur))
             self.realized_pnl += closed * (price - self.avg_price[symbol]) * (1 if cur > 0 else -1)
         if new == 0:
             self.avg_price.pop(symbol, None)
         elif cur == 0 or (cur > 0) != (new > 0):
             self.avg_price[symbol] = price
-        elif not reducing:
+        elif not closes_existing:
             self.avg_price[symbol] = (self.avg_price[symbol] * abs(cur) + price * qty) / abs(new)
         self.positions[symbol] = new
         self.cash -= signed * price + fee

@@ -55,3 +55,8 @@ def test_manual_reset_clears_max_drawdown_halt():
     assert rm.halted_reason == "max_drawdown"
     rm.reset_max_drawdown_halt()
     assert rm.can_trade
+    assert rm.peak_equity == pytest.approx(8_900)
+    rm.update_equity(8_900, date(2024, 1, 2))
+    assert rm.can_trade
+    rm.update_equity(7_900, date(2024, 1, 3))
+    assert rm.halted_reason == "max_drawdown"

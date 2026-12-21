@@ -48,9 +48,11 @@ class RiskManager:
     day_start_equity: float = 0.0
     current_day: date | None = None
     halted_reason: str | None = None
+    _last_equity: float = field(default=0.0, repr=False)
 
     def update_equity(self, equity: float, today: date) -> None:
         equity = _finite(equity, "equity")
+        self._last_equity = equity
         previous = self.halted_reason
         if self.current_day != today:
             self.current_day = today
@@ -81,11 +83,22 @@ class RiskManager:
     def can_trade(self) -> bool:
         return self.halted_reason is None
 
-    def reset_max_drawdown_halt(self) -> None:
+    def reset_max_drawdown_halt(self, current_equity: float | None = None) -> None:
         """Manual reset after a max-drawdown halt. Daily-loss halts expire on the next day."""
+        baseline = (
+            _finite(current_equity, "current_equity")
+            if current_equity is not None
+            else self._last_equity
+        )
         if self.halted_reason == "max_drawdown":
+            self.peak_equity = max(0.0, baseline)
             self.halted_reason = None
-            log_event(logger, "risk_manual_reset", halted_reason=None)
+            log_event(
+                logger,
+                "risk_manual_reset",
+                halted_reason=None,
+                peak_equity=self.peak_equity,
+            )
 
     def position_size(self, equity: float, entry: float, stop: float) -> float:
         """Units to buy/sell so that hitting `stop` loses risk_per_trade_pct of equity."""
